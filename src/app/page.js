@@ -1,103 +1,199 @@
-import Image from "next/image";
+// src/app/page.js
+"use client";
+
+import { useRef, useState, useEffect } from "react";
 
 export default function Home() {
-  return (
-    <div className="font-sans grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20">
-      <main className="flex flex-col gap-[32px] row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="font-mono list-inside list-decimal text-sm/6 text-center sm:text-left">
-          <li className="mb-2 tracking-[-.01em]">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] font-mono font-semibold px-1 py-0.5 rounded">
-              src/app/page.js
-            </code>
-            .
-          </li>
-          <li className="tracking-[-.01em]">
-            Save and see your changes instantly.
-          </li>
-        </ol>
+  const notationRef = useRef(null);
+  const videoRef = useRef(null);
+  const playerRef = useRef(null);
 
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:w-auto"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
-            />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 w-full sm:w-auto md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
+  const [ready, setReady] = useState(false);
+  const [fileData, setFileData] = useState(null);
+  const [tempo, setTempo] = useState(120);
+  const [loopBars, setLoopBars] = useState([1, 4]);
+  const [videoSrc, setVideoSrc] = useState("");
+  const [isYT, setIsYT] = useState(false);
+
+  // A) Wait for the UMD script to populate window.alphaTab
+  useEffect(() => {
+    if (window.alphaTab?.AlphaTabApi) {
+      setReady(true);
+    } else {
+      const s = document.querySelector('script[src*="alphaTab.min.js"]');
+      s?.addEventListener("load", () => setReady(true));
+    }
+  }, []);
+
+  // B) When ready + file chosen, load into AlphaTabApi → .player
+  useEffect(() => {
+    if (!ready || !fileData || !notationRef.current) return;
+
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const buffer = reader.result; // ArrayBuffer
+
+      const { AlphaTabApi } = window.alphaTab;
+      const api = new AlphaTabApi(notationRef.current, {
+        player: {
+          enablePlayer: true,
+          soundFont:
+            "https://cdn.jsdelivr.net/npm/@coderline/alphatab@latest/dist/soundfont/sonivox.sf2",
+          scrollElement: notationRef.current,
+        },
+      });
+
+      // load your bytes
+      await api.load(buffer);
+
+      // now grab the controller
+      const ctrl = api.player;
+      playerRef.current = ctrl;
+
+      // set initial tempo
+      ctrl.setTempo(tempo);
+    };
+
+    reader.readAsArrayBuffer(fileData);
+  }, [ready, fileData]);
+
+  // C) Tempo slider → controller.setTempo
+  useEffect(() => {
+    playerRef.current?.setTempo(tempo);
+  }, [tempo]);
+
+  // D) Video → notation sync
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (!vid || !playerRef.current) return;
+    const onTime = () => playerRef.current.seek(vid.currentTime * 1000);
+    vid.addEventListener("timeupdate", onTime);
+    return () => vid.removeEventListener("timeupdate", onTime);
+  }, [videoSrc]);
+
+  // Playback controls on the controller
+  const play = () => playerRef.current?.play();
+  const pause = () => playerRef.current?.pause();
+  const stop = () => {
+    playerRef.current?.stop();
+    videoRef.current?.pause();
+  };
+  const rewind = () => {
+    playerRef.current?.jumpTo(0);
+    if (videoRef.current) videoRef.current.currentTime = 0;
+  };
+  const loop = () => {
+    const [s, e] = [loopBars[0] - 1, loopBars[1] - 1];
+    playerRef.current?.setLoopRange(s, e);
+    playerRef.current?.setLoop(true);
+    playerRef.current?.play();
+  };
+
+  // URL input (YouTube / MP4)
+  const onURLBlur = (e) => {
+    const u = e.target.value.trim();
+    if (!u) return;
+    const m = u.match(
+      /(?:youtu\.be\/|youtube\.com\/watch\?v=)([A-Za-z0-9_-]{11})/
+    );
+    if (m) {
+      setVideoSrc(`https://www.youtube.com/embed/${m[1]}?enablejsapi=1`);
+      setIsYT(true);
+    } else {
+      setVideoSrc(u);
+      setIsYT(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col md:flex-row gap-6 p-6">
+      {/* NOTATION + CONTROLS */}
+      <div className="flex-1 space-y-4">
+        <div
+          ref={notationRef}
+          className="h-80 max-w-full border border-gray-300 bg-white overflow-auto"
+        />
+        <div className="flex flex-wrap gap-2">
+          {["Play", "Pause", "Stop", "Rewind", "Loop"].map((lbl) => (
+            <button
+              key={lbl}
+              onClick={
+                {
+                  Play: play,
+                  Pause: pause,
+                  Stop: stop,
+                  Rewind: rewind,
+                  Loop: loop,
+                }[lbl]
+              }
+              className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-500 focus:outline-none focus:ring"
+            >
+              {lbl}
+            </button>
+          ))}
         </div>
-      </main>
-      <footer className="row-start-3 flex gap-[24px] flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
-      </footer>
+        <div className="flex flex-wrap gap-6">
+          <label className="flex items-center gap-2">
+            Tempo:
+            <input
+              type="number"
+              value={tempo}
+              onChange={(e) => setTempo(+e.target.value)}
+              className="w-20 border rounded px-2 py-1 focus:outline-none focus:ring"
+            />
+          </label>
+          <label className="flex items-center gap-2">
+            Loop bars:
+            <input
+              type="number"
+              value={loopBars[0]}
+              onChange={(e) => setLoopBars([+e.target.value, loopBars[1]])}
+              className="w-16 border rounded px-2 py-1 focus:outline-none focus:ring"
+            />
+            –
+            <input
+              type="number"
+              value={loopBars[1]}
+              onChange={(e) => setLoopBars([loopBars[0], +e.target.value])}
+              className="w-16 border rounded px-2 py-1 focus:outline-none focus:ring"
+            />
+          </label>
+        </div>
+        <input
+          type="file"
+          accept=".gp,.gp8,.gpx,.xml,.musicxml"
+          onChange={(e) => setFileData(e.target.files?.[0] || null)}
+          className="block w-full border rounded px-3 py-2 focus:outline-none focus:ring"
+        />
+      </div>
+
+      {/* VIDEO SIDE */}
+      <div className="flex-1 space-y-4">
+        <div className="relative pb-[56.25%] bg-black max-w-full">
+          {isYT && videoSrc ? (
+            <iframe
+              src={videoSrc}
+              allow="autoplay; fullscreen"
+              className="absolute inset-0 w-full h-full"
+            />
+          ) : (
+            videoSrc && (
+              <video
+                ref={videoRef}
+                src={videoSrc}
+                controls
+                className="absolute inset-0 w-full h-full"
+              />
+            )
+          )}
+        </div>
+        <input
+          type="text"
+          placeholder="Paste YouTube or MP4 URL, then click outside"
+          onBlur={onURLBlur}
+          className="w-full border rounded px-3 py-2 focus:outline-none focus:ring"
+        />
+      </div>
     </div>
   );
 }
